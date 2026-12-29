@@ -1,6 +1,6 @@
 """
 Roblox Luau Code Analyzer
-A lightweight static analyzer for common Luau mistakes.
+Static analyzer for common Roblox Luau mistakes.
 """
 
 import argparse
@@ -37,16 +37,104 @@ RULES = [
     (
         "LUA005",
         "Potential busy loop",
-        r"while\s+true\s+do",
+        r"\bwhile\s+true\s+do\b",
         "Check that this loop yields or has a safe exit condition.",
     ),
 ]
 
 
+def mask_comments_and_strings(source):
+    result = list(source)
+    i = 0
+    length = len(source)
+
+    def mask(start, end):
+        for pos in range(start, end):
+            if source[pos] != "\n":
+                result[pos] = " "
+
+    while i < length:
+
+        # Line or long comments
+        if source.startswith("--", i):
+            long_match = re.match(r"--\[(=*)\[", source[i:])
+
+            if long_match:
+                equals = long_match.group(1)
+                closing = "]" + equals + "]"
+                start = i
+                content_start = i + len(long_match.group(0))
+                end_pos = source.find(closing, content_start)
+
+                if end_pos == -1:
+                    i = length
+                else:
+                    i = end_pos + len(closing)
+
+                mask(start, i)
+                continue
+
+            end_pos = source.find("\n", i)
+
+            if end_pos == -1:
+                end_pos = length
+
+            mask(i, end_pos)
+            i = end_pos
+            continue
+
+        # Quoted strings
+        if source[i] in ('"', "'"):
+            quote = source[i]
+            start = i
+            i += 1
+
+            while i < length:
+                if source[i] == "\\":
+                    i += 2
+                    continue
+
+                if source[i] == quote:
+                    i += 1
+                    break
+
+                i += 1
+
+            mask(start, min(i, length))
+            continue
+
+        # Long strings
+        if source[i] == "[":
+            long_match = re.match(r"\[(=*)\[", source[i:])
+
+            if long_match:
+                equals = long_match.group(1)
+                closing = "]" + equals + "]"
+                start = i
+                content_start = i + len(long_match.group(0))
+                end_pos = source.find(closing, content_start)
+
+                if end_pos == -1:
+                    i = length
+                else:
+                    i = end_pos + len(closing)
+
+                mask(start, i)
+                continue
+
+        i += 1
+
+    return "".join(result)
+
+
 def analyze(source):
     findings = []
 
-    for line_number, line in enumerate(source.splitlines(), start=1):
+    clean_source = mask_comments_and_strings(source)
+
+    for line_number, line in enumerate(
+        clean_source.splitlines(), start=1
+    ):
         for rule_id, title, pattern, message in RULES:
             if re.search(pattern, line):
                 findings.append({
@@ -64,7 +152,10 @@ def main():
         description="Analyze Roblox Luau scripts."
     )
 
-    parser.add_argument("file", help="Path to a Luau script")
+    parser.add_argument(
+        "file",
+        help="Path to a Luau script"
+    )
 
     args = parser.parse_args()
     path = Path(args.file)
